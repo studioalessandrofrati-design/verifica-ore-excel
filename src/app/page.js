@@ -9,14 +9,28 @@ export default function Home() {
   const [fileName, setFileName] = useState("");
   const [processed, setProcessed] = useState(false);
 
-  const parseItalianNumber = (val) => {
+  // Gestisce correttamente sia numeri reali di Excel sia stringhe italiane con virgola
+  const parseExcelNumber = (val) => {
     if (val === null || val === undefined || val === "") return 0;
     if (typeof val === "number") return val;
-    const cleaned = String(val)
-      .trim()
-      .replace(/\./g, "")
-      .replace(",", ".");
-    const num = parseFloat(cleaned);
+
+    const str = String(val).trim();
+    if (!str) return 0;
+
+    // Se contiene sia punto che virgola (es. "1.234,56"), il punto è migliaia e la virgola è decimale
+    if (str.includes(".") && str.includes(",")) {
+      const num = parseFloat(str.replace(/\./g, "").replace(",", "."));
+      return isNaN(num) ? 0 : num;
+    }
+
+    // Se contiene solo la virgola (es. "166,32"), sostituisce con il punto decimale
+    if (str.includes(",")) {
+      const num = parseFloat(str.replace(",", "."));
+      return isNaN(num) ? 0 : num;
+    }
+
+    // Altrimenti è già in formato standard con il punto decimale (es. "166.32")
+    const num = parseFloat(str);
     return isNaN(num) ? 0 : num;
   };
 
@@ -32,7 +46,12 @@ export default function Home() {
       const workbook = XLSX.read(data, { type: "array" });
       const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
 
-      const rows = XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: "" });
+      // raw: true mantiene i numeri originali di Excel senza convertirli in testo formattato
+      const rows = XLSX.utils.sheet_to_json(firstSheet, {
+        header: 1,
+        defval: "",
+        raw: true,
+      });
 
       const reportRows = [];
 
@@ -47,11 +66,13 @@ export default function Home() {
         if (!ditta && !matr && !nome) continue;
         if (ditta.toLowerCase() === "ditta" || isNaN(Number(ditta))) continue;
 
-        const valAG = parseItalianNumber(row[32]);
+        // Colonna AG = indice 32
+        const valAG = parseExcelNumber(row[32]);
 
+        // Somma da colonna AH (indice 33) a colonna AU (indice 46)
         let sumAHtoAU = 0;
         for (let colIdx = 33; colIdx <= 46; colIdx++) {
-          sumAHtoAU += parseItalianNumber(row[colIdx]);
+          sumAHtoAU += parseExcelNumber(row[colIdx]);
         }
 
         const diff = Math.round((valAG - sumAHtoAU) * 100) / 100;
