@@ -6,6 +6,7 @@ import { Upload, Download, FileSpreadsheet, AlertCircle, CheckCircle2 } from "lu
 
 export default function Home() {
   const [results, setResults] = useState([]);
+  const [checkedRows, setCheckedRows] = useState({});
   const [fileName, setFileName] = useState("");
   const [processed, setProcessed] = useState(false);
 
@@ -30,32 +31,48 @@ export default function Home() {
     return isNaN(num) ? 0 : num;
   };
 
+  const formatExcelDate = (val) => {
+    if (val === null || val === undefined || val === "") return "";
+    if (typeof val === "number" && val > 20000) {
+      const date = new Date(Math.round((val - 25569) * 86400 * 1000));
+      const day = String(date.getUTCDate()).padStart(2, "0");
+      const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+      const year = date.getUTCFullYear();
+      return `${day}/${month}/${year}`;
+    }
+    return String(val).trim();
+  };
+
+  const toggleRowCheck = (idx) => {
+    setCheckedRows((prev) => ({
+      ...prev,
+      [idx]: !prev[idx],
+    }));
+  };
+
   const handleFileUpload = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     setFileName(file.name);
+    setCheckedRows({});
     const reader = new FileReader();
 
     reader.onload = (evt) => {
       const buffer = evt.target.result;
       const uint8 = new Uint8Array(buffer);
 
-      // Controlla se il file è in realtà un testo/CSV separato da punto e virgola (;)
       const textDecoder = new TextDecoder("latin1");
       const rawText = textDecoder.decode(uint8);
 
       let rows = [];
 
-      // I file .xlsx reali iniziano con "PK", i .xls binari hanno byte nulli.
-      // Se il testo contiene molti ";" e non è un archivio ZIP ("PK"), lo leggiamo direttamente riga per riga!
       const isZipXlsx = uint8[0] === 0x50 && uint8[1] === 0x4b;
       if (!isZipXlsx && rawText.includes(";")) {
         rows = rawText
           .split(/\r?\n/)
           .map((line) => line.split(";").map((cell) => cell.replace(/^"|"$/g, "").trim()));
       } else {
-        // File Excel binario vero (.xlsx o .xls nativo)
         const workbook = XLSX.read(uint8, { type: "array" });
         const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
         rows = XLSX.utils.sheet_to_json(firstSheet, {
@@ -74,14 +91,13 @@ export default function Home() {
         const ditta = String(row[0] ?? "").trim();
         const matr = String(row[1] ?? "").trim();
         const nome = String(row[2] ?? "").trim();
+        const dataM = formatExcelDate(row[12]);
 
         if (!ditta && !matr && !nome) continue;
         if (ditta.toLowerCase() === "ditta" || isNaN(Number(ditta))) continue;
 
-        // Colonna AG = indice 32
         const valAG = parseItalianNumber(row[32]);
 
-        // Somma da colonna AH (indice 33) a colonna AU (indice 46)
         let sumAHtoAU = 0;
         for (let colIdx = 33; colIdx <= 46; colIdx++) {
           sumAHtoAU += parseItalianNumber(row[colIdx]);
@@ -94,6 +110,7 @@ export default function Home() {
             ditta,
             matr,
             nome,
+            dataM,
             differenza: diff,
           });
         }
@@ -111,11 +128,12 @@ export default function Home() {
       Ditta: r.ditta,
       "Matr.": r.matr,
       "Nome e cognome": r.nome,
+      "Data (M)": r.dataM,
       "Differenza Ore (AG - Somma AH:AU)": r.differenza,
     }));
 
     const worksheet = XLSX.utils.json_to_sheet(dataToExport);
-    worksheet["!cols"] = [{ wch: 12 }, { wch: 10 }, { wch: 35 }, { wch: 30 }];
+    worksheet["!cols"] = [{ wch: 12 }, { wch: 10 }, { wch: 35 }, { wch: 14 }, { wch: 30 }];
 
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Report Differenze");
@@ -160,21 +178,28 @@ export default function Home() {
         {processed && (
           <div className="mt-8">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
-              <div className="flex items-center gap-2">
-                {results.length > 0 ? (
-                  <>
-                    <AlertCircle className="w-5 h-5 text-amber-600" />
-                    <span className="font-semibold text-slate-800">
-                      Trovate {results.length} righe con differenza diversa da 0
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                    <span className="font-semibold text-emerald-700">
-                      Nessuna differenza trovata: tutte le righe restituiscono 0!
-                    </span>
-                  </>
+              <div>
+                <div className="flex items-center gap-2">
+                  {results.length > 0 ? (
+                    <>
+                      <AlertCircle className="w-5 h-5 text-amber-600" />
+                      <span className="font-semibold text-slate-800">
+                        Trovate {results.length} righe con differenza diversa da 0
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                      <span className="font-semibold text-emerald-700">
+                        Nessuna differenza trovata: tutte le righe restituiscono 0!
+                      </span>
+                    </>
+                  )}
+                </div>
+                {results.length > 0 && (
+                  <p className="text-xs text-slate-500 mt-1">
+                    Suggerimento: clicca su una riga per evidenziarla in grigio come già controllata.
+                  </p>
                 )}
               </div>
 
@@ -197,29 +222,47 @@ export default function Home() {
                       <th className="py-3 px-4 font-semibold">Ditta (A)</th>
                       <th className="py-3 px-4 font-semibold">Matr. (B)</th>
                       <th className="py-3 px-4 font-semibold">Nome e cognome (C)</th>
+                      <th className="py-3 px-4 font-semibold">Data (M)</th>
                       <th className="py-3 px-4 font-semibold text-right">
                         Risultato (AG − AH:AU)
                       </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 text-sm">
-                    {results.map((item, idx) => (
-                      <tr key={idx} className="hover:bg-slate-50">
-                        <td className="py-2.5 px-4 font-mono">{item.ditta}</td>
-                        <td className="py-2.5 px-4 font-mono">{item.matr}</td>
-                        <td className="py-2.5 px-4 font-medium text-slate-800">{item.nome}</td>
-                        <td
-                          className={`py-2.5 px-4 font-mono font-semibold text-right ${
-                            item.differenza > 0 ? "text-amber-600" : "text-red-600"
+                    {results.map((item, idx) => {
+                      const isChecked = !!checkedRows[idx];
+                      return (
+                        <tr
+                          key={idx}
+                          onClick={() => toggleRowCheck(idx)}
+                          title="Clicca per segnare/deselezionare come controllata"
+                          className={`cursor-pointer select-none transition-colors ${
+                            isChecked
+                              ? "bg-slate-100 text-slate-400"
+                              : "hover:bg-slate-50 text-slate-800"
                           }`}
                         >
-                          {item.differenza.toLocaleString("it-IT", {
-                            minimumFractionDigits: 2,
-                            maximumFractionDigits: 2,
-                          })}
-                        </td>
-                      </tr>
-                    ))}
+                          <td className="py-2.5 px-4 font-mono">{item.ditta}</td>
+                          <td className="py-2.5 px-4 font-mono">{item.matr}</td>
+                          <td className="py-2.5 px-4 font-medium">{item.nome}</td>
+                          <td className="py-2.5 px-4 font-mono">{item.dataM}</td>
+                          <td
+                            className={`py-2.5 px-4 font-mono font-semibold text-right ${
+                              isChecked
+                                ? "text-slate-400"
+                                : item.differenza > 0
+                                ? "text-amber-600"
+                                : "text-red-600"
+                            }`}
+                          >
+                            {item.differenza.toLocaleString("it-IT", {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
